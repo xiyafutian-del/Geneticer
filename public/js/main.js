@@ -17,11 +17,14 @@ const state = {
   online: 1,
   eyeOffset: 0.6,
   joined: false,
+  joining: false,
+  joinTimer: 0,
 };
 
 let view = null;
 let vision = null;
 window.__geneticer = state;
+state.net = net;
 let last = performance.now();
 let lastSend = 0;
 
@@ -55,20 +58,38 @@ eyeRange.addEventListener('input', () => {
 hud.setEyeValue(state.eyeOffset);
 
 // ---------- join ----------
+const joinBtn = document.getElementById('joinBtn');
+const startEl = document.getElementById('start');
+
+function setJoinLabel(text, disabled) {
+  joinBtn.textContent = text;
+  joinBtn.disabled = !!disabled;
+}
+
 function join() {
-  if (state.joined) return;
+  if (state.joined || state.joining) return;
   const name = document.getElementById('nameInput').value.trim() || '生物';
-  state.joined = true;
+  state.joining = true;
+  setJoinLabel('接続中…', true);
+  clearTimeout(state.joinTimer);
+  state.joinTimer = setTimeout(() => {
+    if (!state.joined) { state.joining = false; setJoinLabel('参加する', false); }
+  }, 6000);
+  net.connect();
   net.send({ t: 'join', name });
 }
 
-document.getElementById('joinBtn').addEventListener('click', join);
+joinBtn.addEventListener('click', join);
 document.getElementById('nameInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') join();
 });
 
 // ---------- network ----------
 net.on('init', (msg) => {
+  state.joined = true;
+  state.joining = false;
+  clearTimeout(state.joinTimer);
+  setJoinLabel('参加する', false);
   state.meId = msg.id;
   state.world = msg.world;
   state.you = msg.you;
@@ -80,7 +101,8 @@ net.on('init', (msg) => {
   }
   hud.setSelf(msg.you);
   hud.hideDead();
-  document.getElementById('start').classList.add('hidden');
+  startEl.querySelector('.lead').textContent = '2Dマップ × 3Dポリゴン。食べて、逃げて、繁殖して強くなる。';
+  startEl.classList.add('hidden');
   document.getElementById('hud').classList.remove('hidden');
 });
 
@@ -118,8 +140,15 @@ net.on('dead', (msg) => {
 });
 
 net.on('close', () => {
-  document.getElementById('start').classList.remove('hidden');
-  document.querySelector('#start .lead').textContent = '接続が切れました。再読み込みしてください。';
+  state.joined = false;
+  state.joining = false;
+  clearTimeout(state.joinTimer);
+  setJoinLabel('参加する', false);
+  document.getElementById('hud').classList.add('hidden');
+  document.getElementById('breed').classList.add('hidden');
+  document.getElementById('dead').classList.add('hidden');
+  startEl.classList.remove('hidden');
+  startEl.querySelector('.lead').textContent = '接続が切れました。もう一度「参加する」を押してください。';
 });
 
 // ---------- input ----------
@@ -141,7 +170,7 @@ function frame(now) {
   last = now;
   if (!view || !vision) return;
 
-  if (now - lastSend > 50) {
+  if (net.open && now - lastSend > 50) {
     lastSend = now;
     net.send({ t: 'input', ...readInput() });
   }

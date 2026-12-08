@@ -1,21 +1,39 @@
-// Thin WebSocket client with an outbound queue.
+// Thin WebSocket client with an outbound queue and lazy reconnect.
 export class Net {
   constructor() {
     this.handlers = new Map();
     this.queue = [];
+    this.ws = null;
+    this.connect();
+  }
+
+  connect() {
+    if (this.ws && (this.ws.readyState === 0 || this.ws.readyState === 1)) return;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    this.ws = new WebSocket(`${proto}//${location.host}/ws`);
-    this.ws.addEventListener('open', () => {
-      for (const msg of this.queue) this.ws.send(msg);
+    const ws = new WebSocket(`${proto}//${location.host}/ws`);
+    this.ws = ws;
+    ws.addEventListener('open', () => {
+      for (const msg of this.queue) ws.send(msg);
       this.queue.length = 0;
+      this.handlers.get('open')?.();
     });
-    this.ws.addEventListener('message', (ev) => {
+    ws.addEventListener('message', (ev) => {
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
       const fn = this.handlers.get(msg.t);
       if (fn) fn(msg);
     });
-    this.ws.addEventListener('close', () => this.handlers.get('close')?.());
+    ws.addEventListener('error', () => {});
+    ws.addEventListener('close', () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      this.queue.length = 0;
+      this.handlers.get('close')?.();
+    });
+  }
+
+  get open() {
+    return !!this.ws && this.ws.readyState === 1;
   }
 
   on(type, fn) {
@@ -25,7 +43,7 @@ export class Net {
 
   send(obj) {
     const data = JSON.stringify(obj);
-    if (this.ws.readyState === 1) this.ws.send(data);
+    if (this.open) this.ws.send(data);
     else this.queue.push(data);
   }
 }

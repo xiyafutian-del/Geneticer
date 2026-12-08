@@ -5,7 +5,7 @@ const TICK = 0.05;
 const HORN_CODE = { none: 0, deer: 1, cow: 2, rhino: 3 };
 
 const NPC_DEF = {
-  wolf: { hp: 48, speed: 7.4, radius: 0.75 },
+  wolf: { hp: 38, speed: 6.2, radius: 0.75 },
   rabbit: { hp: 14, speed: 6.4, radius: 0.6 },
 };
 
@@ -27,7 +27,7 @@ export class Game {
     this.onSnapshot = null;
     this.eaten = [];
     this.regrown = [];
-    for (let i = 0; i < 9; i++) this.addNpc('wolf');
+    for (let i = 0; i < 6; i++) this.addNpc('wolf');
     for (let i = 0; i < 18; i++) this.addNpc('rabbit');
   }
 
@@ -221,15 +221,15 @@ export class Game {
     n.cool -= dt;
 
     const def = NPC_DEF[n.type];
-    const foe = this.nearestPlayer(n, n.type === 'wolf' ? 20 : 10);
+    const foe = this.nearestPlayer(n, n.type === 'wolf' ? 13 : 10);
 
     if (n.type === 'wolf') {
       if (foe) {
-        this.steerToward(n, foe, 2.6, dt);
+        this.steerToward(n, foe, 2.1, dt);
         n.speed = def.speed;
         if (Math.hypot(foe.x - n.x, foe.z - n.z) < 1.7 && n.cool <= 0) {
-          this.hurt(foe, 7 + Math.random() * 4, 4, 3, n);
-          n.cool = 1.1;
+          this.hurt(foe, 4 + Math.random() * 2, 2.5, 2.5, n);
+          n.cool = 1.6;
         }
       } else {
         this.wander(n, def.speed * 0.45, dt);
