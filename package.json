@@ -1,0 +1,16 @@
+{
+  "name": "geneticer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "2D map + 3D polygon online survival roguelike",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js"
+  },
+  "dependencies": {
+    "express": "4.19.2",
+    "three": "0.169.0",
+    "ws": "8.18.0"
+  }
+}
