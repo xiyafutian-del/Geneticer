@@ -1,13 +1,18 @@
 // Authoritative-ish world simulation: players, wildlife, food, charge combat, breeding.
 import { baseStats, derived, makeOptions } from './stats.js';
+import { SPECIES, rollRival } from './species.js';
 
 const TICK = 0.05;
 const HORN_CODE = { none: 0, deer: 1, cow: 2, rhino: 3 };
 
 const NPC_DEF = {
-  wolf: { hp: 38, speed: 6.2, radius: 0.75 },
   rabbit: { hp: 14, speed: 6.4, radius: 0.6 },
 };
+
+const RIVAL_RADIUS = 0.95;
+const RIVAL_STAMINA = 100;
+const RIVAL_CAP = 21;
+const RIVAL_PREY_RANGE = 14;
 
 const angDiff = (a, b) => {
   let d = a - b;
@@ -27,8 +32,14 @@ export class Game {
     this.onSnapshot = null;
     this.eaten = [];
     this.regrown = [];
-    for (let i = 0; i < 6; i++) this.addNpc('wolf');
+    this.deadRivals = [];
+    this.spawnT = 0;
+    // Each lineage keeps a target population: kills raise it, deaths and failed hunts lower it.
+    this.species = SPECIES.map((sp) => ({ ...sp, pop: sp.base }));
     for (let i = 0; i < 18; i++) this.addNpc('rabbit');
+    for (const sp of this.species) {
+      for (let i = 0; i < sp.pop; i++) this.addRival(sp.id);
+    }
   }
 
   start() {
@@ -42,6 +53,8 @@ export class Game {
     for (const p of this.players.values()) this.tickPlayer(p, dt);
     for (const n of this.npcs) this.tickNpc(n, dt);
     this.resolveCombat();
+    this.pruneRivals();
+    this.tickPopulation(dt);
     this.tickFood(dt);
     this.broadcast();
   }
@@ -69,6 +82,45 @@ export class Game {
     });
   }
 
+  addRival(spId) {
+    const { name, stats, generation } = rollRival(spId);
+    const d = derived(stats);
+    const half = this.world.size / 2 - 10;
+    let x = 0, z = 0;
+    for (let i = 0; i < 8; i++) {
+      x = (Math.random() * 2 - 1) * half;
+      z = (Math.random() * 2 - 1) * half;
+      if (!this.nearestPlayer({ x, z }, 16)) break;
+    }
+    const n = {
+      id: 'n' + this.nextId++,
+      type: 'rival',
+      sp: spId,
+      name,
+      generation,
+      x, z,
+      heading: Math.random() * 6.283,
+      speed: 0,
+      stats,
+      derived: d,
+      hp: d.maxHp,
+      maxHp: d.maxHp,
+      stamina: RIVAL_STAMINA,
+      maxStamina: RIVAL_STAMINA,
+      hunting: false,
+      failed: false,
+      cool: 0,
+      alive: true,
+      bleedT: 0,
+      bleedDps: 0,
+      kills: 0,
+      wander: Math.random() * 6.283,
+      wanderT: 0,
+    };
+    this.npcs.push(n);
+    return n;
+  }
+
   addPlayer(name, ws) {
     const stats = baseStats();
     const d = derived(stats);
@@ -77,6 +129,7 @@ export class Game {
     const p = {
       id: 'p' + this.nextId++,
       name: String(name || '生物').replace(/[<>&"]/g, '').slice(0, 12) || '生物',
+      isPlayer: true,
       x: Math.cos(a) * r,
       z: Math.sin(a) * r,
       heading: Math.random() * 6.283,
@@ -220,21 +273,15 @@ export class Game {
     }
     n.cool -= dt;
 
-    const def = NPC_DEF[n.type];
-    const foe = this.nearestPlayer(n, n.type === 'wolf' ? 13 : 10);
+    if (n.type === 'rival') {
+      this.tickRival(n, dt);
+      return;
+    }
 
-    if (n.type === 'wolf') {
-      if (foe) {
-        this.steerToward(n, foe, 2.1, dt);
-        n.speed = def.speed;
-        if (Math.hypot(foe.x - n.x, foe.z - n.z) < 1.7 && n.cool <= 0) {
-          this.hurt(foe, 4 + Math.random() * 2, 2.5, 2.5, n);
-          n.cool = 1.6;
-        }
-      } else {
-        this.wander(n, def.speed * 0.45, dt);
-      }
-    } else if (foe) {
+    // Rabbits flee the closest threat, player or rival alike.
+    const def = NPC_DEF.rabbit;
+    const foe = this.nearestThreat(n, 10);
+    if (foe) {
       this.steerToward(n, foe, 3.2, dt, true);
       n.speed = def.speed;
     } else {
@@ -244,6 +291,134 @@ export class Game {
     n.x += Math.sin(n.heading) * n.speed * dt;
     n.z += Math.cos(n.heading) * n.speed * dt;
     this.collide(n, def.radius);
+  }
+
+  // ---------- rival lineages ----------
+  tickRival(n, dt) {
+    n.cool -= dt;
+    const prey = this.findPrey(n);
+
+    if (prey && n.stamina > 0) {
+      if (!n.hunting) { n.hunting = true; n.failed = false; }
+      n.stamina = Math.max(0, n.stamina - 8 * dt);
+      this.steerToward(n, prey, 2.1, dt);
+      // Never faster than a base player: rivals can pressure you, not outrun you.
+      n.speed = Math.min(8.2, n.derived.maxSpeed * 0.95);
+
+      const d = Math.hypot(prey.x - n.x, prey.z - n.z);
+      if (d < 1.8 && n.cool <= 0) {
+        const dmg = n.derived.chargeDmg * n.derived.hornMult * 0.55;
+        if (prey.stats) this.hurt(prey, dmg, n.derived.bleedDps * 0.5, 2.5, n);
+        else this.hurtNpc(prey, dmg, 0, 0, n);
+        n.cool = 1.2;
+        if (!prey.alive) this.rivalKill(n, prey);
+      }
+
+      // Chased itself out of stamina and caught nothing: the lineage shrinks.
+      if (n.stamina <= 0 && !n.failed) {
+        n.failed = true;
+        n.hunting = false;
+        this.growSpecies(n.sp, -1);
+      }
+    } else {
+      n.hunting = false;
+      n.failed = false;
+      n.stamina = Math.min(n.maxStamina, n.stamina + 14 * dt);
+      this.wander(n, n.derived.maxSpeed * 0.3, dt);
+    }
+
+    n.x += Math.sin(n.heading) * n.speed * dt;
+    n.z += Math.cos(n.heading) * n.speed * dt;
+    this.collide(n, RIVAL_RADIUS);
+  }
+
+  rivalKill(n, prey) {
+    n.kills += 1;
+    n.hp = Math.min(n.maxHp, n.hp + 10);
+    n.stamina = n.maxStamina;
+    this.growSpecies(n.sp, prey.stats ? 2 : 1);
+  }
+
+  findPrey(n) {
+    let best = null, bd = RIVAL_PREY_RANGE * RIVAL_PREY_RANGE;
+    for (const p of this.players.values()) {
+      if (!p.alive || p.breeding) continue;
+      const d2 = (p.x - n.x) ** 2 + (p.z - n.z) ** 2;
+      if (d2 < bd) { bd = d2; best = p; }
+    }
+    for (const r of this.npcs) {
+      if (!r.alive || r.type !== 'rabbit') continue;
+      const d2 = (r.x - n.x) ** 2 + (r.z - n.z) ** 2;
+      if (d2 < bd) { bd = d2; best = r; }
+    }
+    return best;
+  }
+
+  nearestThreat(c, range) {
+    let best = this.nearestPlayer(c, range);
+    let bd = best ? (best.x - c.x) ** 2 + (best.z - c.z) ** 2 : range * range;
+    for (const n of this.npcs) {
+      if (!n.alive || n.type !== 'rival') continue;
+      const d2 = (n.x - c.x) ** 2 + (n.z - c.z) ** 2;
+      if (d2 < bd) { bd = d2; best = n; }
+    }
+    return best;
+  }
+
+  // ---------- lineage population ----------
+  countRivals() {
+    let c = 0;
+    for (const n of this.npcs) if (n.alive && n.type === 'rival') c++;
+    return c;
+  }
+
+  growSpecies(spId, delta) {
+    const sp = this.species[spId];
+    if (!sp) return;
+    // A lineage can grow thin but never dies out completely.
+    sp.pop = Math.max(1, Math.min(sp.max, sp.pop + delta));
+  }
+
+  pruneRivals() {
+    if (!this.deadRivals.length) return;
+    this.npcs = this.npcs.filter((n) => !(n.type === 'rival' && !n.alive));
+    this.deadRivals.length = 0;
+  }
+
+  farthestRival(spId) {
+    let best = null, bd = -1;
+    for (const n of this.npcs) {
+      if (!n.alive || n.type !== 'rival' || n.sp !== spId) continue;
+      const near = this.nearestPlayer(n, 400);
+      const d = near ? (near.x - n.x) ** 2 + (near.z - n.z) ** 2 : 1e9;
+      if (d > bd) { bd = d; best = n; }
+    }
+    return best;
+  }
+
+  tickPopulation(dt) {
+    this.spawnT -= dt;
+    if (this.spawnT > 0) return;
+    this.spawnT = 1.5;
+    let total = this.countRivals();
+    for (const sp of this.species) {
+      let alive = 0;
+      for (const n of this.npcs) if (n.alive && n.type === 'rival' && n.sp === sp.id) alive++;
+      while (alive < sp.pop && total < RIVAL_CAP) {
+        this.addRival(sp.id);
+        alive++;
+        total++;
+      }
+      // Lineage shrank: the member farthest from any player slips away.
+      while (alive > sp.pop) {
+        const victim = this.farthestRival(sp.id);
+        if (!victim) break;
+        victim.alive = false;
+        this.deadRivals.push(victim);
+        alive--;
+        total--;
+      }
+    }
   }
 
   steerToward(n, target, turn, dt, away = false) {
@@ -296,7 +471,8 @@ export class Game {
       for (const n of npcs) {
         const dx = n.x - p.x, dz = n.z - p.z;
         const d = Math.hypot(dx, dz);
-        if (d > 1.7 || d < 0.0001) continue;
+        const reach = n.type === 'rival' ? 1.95 : 1.7;
+        if (d > reach || d < 0.0001) continue;
         const ratio = p.speed / p.derived.maxSpeed;
         if (ratio > 0.45 && this.hitReady(p, n.id)) {
           const dmg = p.derived.chargeDmg * p.derived.hornMult * (0.45 + 0.55 * ratio);
@@ -336,7 +512,7 @@ export class Game {
     }
     if (target.hp <= 0) {
       this.kill(target);
-      if (attacker && attacker.stats) { attacker.kills += 1; attacker.score += 60; }
+      if (attacker && attacker.isPlayer) { attacker.kills += 1; attacker.score += 60; }
     }
   }
 
@@ -352,11 +528,23 @@ export class Game {
 
   killNpc(n, attacker) {
     n.alive = false;
-    n.respawn = n.type === 'wolf' ? 14 : 9;
-    if (attacker && attacker.stats) {
+    if (n.type === 'rival') {
+      // A rival killed: its lineage loses one, and it is gone for good.
+      this.deadRivals.push(n);
+      this.growSpecies(n.sp, -1);
+      if (attacker && attacker.isPlayer) {
+        attacker.kills += 1;
+        attacker.score += 45;
+        attacker.stomach = Math.min(attacker.derived.cap, attacker.stomach + 3);
+        attacker.hp = Math.min(attacker.derived.maxHp, attacker.hp + 4);
+      }
+      return;
+    }
+    n.respawn = 9;
+    if (attacker && attacker.isPlayer) {
       attacker.kills += 1;
-      attacker.score += n.type === 'wolf' ? 55 : 20;
-      attacker.stomach = Math.min(attacker.derived.cap, attacker.stomach + (n.type === 'rabbit' ? 4.5 : 3));
+      attacker.score += 20;
+      attacker.stomach = Math.min(attacker.derived.cap, attacker.stomach + 4.5);
       attacker.hp = Math.min(attacker.derived.maxHp, attacker.hp + 4);
     }
   }
@@ -479,10 +667,12 @@ export class Game {
       if (!c.alive) continue;
       n.push([
         c.id,
-        c.type === 'wolf' ? 1 : 0,
+        c.type === 'rival' ? 1 : 0,
         Math.round(c.x * 100) / 100,
         Math.round(c.z * 100) / 100,
         Math.round(c.heading * 100) / 100,
+        c.sp || 0,
+        c.type === 'rival' ? HORN_CODE[c.stats.horns] || 0 : 0,
       ]);
     }
     const snap = { t: 's', p, n };

@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { buildCreature, setEyeOffset } from './models.js';
 
 const PLAYER_COLORS = [0xd9c7a3, 0x9ec5c0, 0xc9a6c4, 0xb8c78a, 0xd8b08a, 0x9aa9d1];
+// Must match the order of SPECIES in server/species.js.
+const RIVAL_COLORS = [0xd9665a, 0x6f9fd8, 0x7fc98a];
 
 function grassTexture() {
   const c = document.createElement('canvas');
@@ -49,6 +51,7 @@ export class SceneView {
     this.camLook = new THREE.Vector3(0, 0, 2);
     this.camGoal = new THREE.Vector3(0, 21, -13);
     this.lookGoal = new THREE.Vector3(0, 0, 2);
+    this.camHeading = null;
 
     const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x22301c, 1.0);
     this.scene.add(hemi);
@@ -267,20 +270,20 @@ export class SceneView {
   syncNpcs(rows) {
     const seen = new Set();
     for (const row of rows) {
-      const [id, type, x, z, h] = row;
+      const [id, type, x, z, h, sp = 0, horn = 0] = row;
       seen.add(id);
-      const kind = type === 1 ? 'wolf' : 'rabbit';
+      const rival = type === 1;
       let ent = this.entities.get(id);
       if (!ent) {
         ent = this.createEntity(id, 'npc', {
-          color: kind === 'wolf' ? 0x6d7380 : 0xdccba8,
-          horns: 0,
+          color: rival ? RIVAL_COLORS[sp % RIVAL_COLORS.length] : 0xdccba8,
+          horns: rival ? horn : 0,
           name: null,
           isMe: false,
           x, z, heading: h,
-          size: kind === 'wolf' ? 1 : 0.78,
+          size: rival ? 1 : 0.78,
         });
-        ent.species = kind;
+        ent.species = rival ? 'rival' : 'rabbit';
       }
       ent.tx = x; ent.tz = z; ent.th = h;
     }
@@ -323,11 +326,21 @@ export class SceneView {
     }
     const focus = this.meEntity;
     if (focus) {
-      this.camera.position.x += (focus.x - this.camera.position.x) * k;
-      this.camera.position.z += (focus.z - 13 - this.camera.position.z) * k;
+      // Chase camera locked behind the creature: forward is always up-screen, so
+      // turning swings the whole map around the player.
+      if (this.camHeading === null) this.camHeading = focus.h;
+      let dh = focus.h - this.camHeading;
+      while (dh > Math.PI) dh -= Math.PI * 2;
+      while (dh < -Math.PI) dh += Math.PI * 2;
+      this.camHeading += dh * (1 - Math.exp(-8 * dt));
+
+      const dirX = Math.sin(this.camHeading);
+      const dirZ = Math.cos(this.camHeading);
+      this.camera.position.x += (focus.x - dirX * 13 - this.camera.position.x) * k;
+      this.camera.position.z += (focus.z - dirZ * 13 - this.camera.position.z) * k;
       this.camera.position.y += (21 - this.camera.position.y) * k;
-      this.camLook.x += (focus.x - this.camLook.x) * k;
-      this.camLook.z += (focus.z + 2 - this.camLook.z) * k;
+      this.camLook.x += (focus.x + dirX * 2 - this.camLook.x) * k;
+      this.camLook.z += (focus.z + dirZ * 2 - this.camLook.z) * k;
       this.camera.lookAt(this.camLook);
     }
   }

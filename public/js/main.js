@@ -97,6 +97,7 @@ net.on('init', (msg) => {
   if (!view) {
     view = new SceneView(canvas, msg.world);
     vision = new Vision(visionCanvas);
+    state.view = view;
     requestAnimationFrame(frame);
   }
   hud.setSelf(msg.you);

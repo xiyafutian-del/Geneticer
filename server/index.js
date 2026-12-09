@@ -17,7 +17,13 @@ const world = generateWorld(Number(process.env.WORLD_SEED || 20251208));
 const game = new Game(world);
 
 app.get('/healthz', (req, res) => {
-  res.json({ ok: true, players: game.players.size, npcs: game.npcs.length, food: game.food.length });
+  res.json({
+    ok: true,
+    players: game.players.size,
+    npcs: game.npcs.length,
+    food: game.food.length,
+    species: game.species.map((sp) => ({ name: sp.name, pop: sp.pop })),
+  });
 });
 
 const server = http.createServer(app);
