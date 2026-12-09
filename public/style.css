@@ -159,11 +159,11 @@ canvas {
   #touch { display: flex; }
 }
 
-#touch .pad { display: flex; gap: 10px; pointer-events: auto; }
+#touch .pad { display: flex; gap: 12px; pointer-events: auto; }
 
 .tbtn {
-  width: 64px;
-  height: 64px;
+  width: 74px;
+  height: 74px;
   border-radius: 50%;
   border: 1px solid rgba(160, 200, 220, 0.35);
   background: rgba(12, 22, 30, 0.6);
@@ -175,7 +175,7 @@ canvas {
   touch-action: none;
 }
 
-.tbtn.wide { width: 76px; height: 76px; background: rgba(30, 60, 50, 0.66); }
+.tbtn.wide { width: 88px; height: 88px; background: rgba(30, 60, 50, 0.66); }
 .tbtn:active, .tbtn.on { background: rgba(110, 231, 168, 0.3); }
 
 /* ---------- overlays ---------- */

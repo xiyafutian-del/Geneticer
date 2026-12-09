@@ -27,6 +27,7 @@ window.__geneticer = state;
 state.net = net;
 let last = performance.now();
 let lastSend = 0;
+let lastSig = '';
 
 const keys = new Set();
 const touch = { left: false, right: false, fwd: false, back: false };
@@ -158,9 +159,11 @@ function readInput() {
   const back = keys.has('s') || keys.has('arrowdown') || touch.back;
   const left = keys.has('a') || keys.has('arrowleft') || touch.left;
   const right = keys.has('d') || keys.has('arrowright') || touch.right;
+  // Heading grows toward +X, which the chase camera shows on screen-left,
+  // so pressing right has to send a negative steer.
   return {
     throttle: (fwd ? 1 : 0) - (back ? 0.6 : 0),
-    steer: (right ? 1 : 0) - (left ? 1 : 0),
+    steer: (left ? 1 : 0) - (right ? 1 : 0),
   };
 }
 
@@ -171,9 +174,14 @@ function frame(now) {
   last = now;
   if (!view || !vision) return;
 
-  if (net.open && now - lastSend > 50) {
+  // Send the moment the input changes so a keypress reaches the server on the
+  // next frame; the slower repeat keeps idle tabs alive.
+  const input = readInput();
+  const sig = `${input.throttle}|${input.steer}`;
+  if (net.open && (sig !== lastSig || now - lastSend > 250)) {
+    lastSig = sig;
     lastSend = now;
-    net.send({ t: 'input', ...readInput() });
+    net.send({ t: 'input', ...input });
   }
 
   view.update(dt, { id: state.meId });

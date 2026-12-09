@@ -141,6 +141,7 @@ export class Game {
       alive: true,
       respawn: 0,
       input: { throttle: 0, steer: 0 },
+      steer: 0,
       breeding: null,
       hits: new Map(),
       kills: 0,
@@ -186,7 +187,10 @@ export class Game {
     if (p.breeding) { p.speed *= 0.82; return; }
 
     const d = p.derived;
-    p.heading += p.input.steer * d.turnRate * dt;
+    // Ease steering toward the requested direction: taps turn a little, holding
+    // turns fully, without snapping the whole map around.
+    p.steer += Math.max(-12 * dt, Math.min(12 * dt, p.input.steer - p.steer));
+    p.heading += p.steer * d.turnRate * dt;
     const target = p.input.throttle * d.maxSpeed;
     const rate = target > p.speed ? 9.5 : 15;
     p.speed += Math.max(-rate * dt, Math.min(rate * dt, target - p.speed));
@@ -232,7 +236,7 @@ export class Game {
       const dx = f.x - p.x, dz = f.z - p.z;
       if (dx * dx + dz * dz > 1.7) continue;
       f.alive = false;
-      f.timer = 24;
+      f.timer = 16;
       p.stomach = Math.min(p.derived.cap, p.stomach + 4);
       p.score += 2;
       this.eaten.push(i);
@@ -569,6 +573,7 @@ export class Game {
     p.hp = d.maxHp;
     p.stomach = 0;
     p.speed = 0;
+    p.steer = 0;
     p.alive = true;
     p.breeding = null;
     p.bleedT = 0;

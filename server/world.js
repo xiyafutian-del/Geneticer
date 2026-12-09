@@ -41,7 +41,7 @@ export function generateWorld(seed = 20251208) {
   }
 
   const food = [];
-  for (let i = 0; i < 560; i++) {
+  for (let i = 0; i < 1400; i++) {
     food.push({
       x: (rnd() - 0.5) * (size - 12),
       z: (rnd() - 0.5) * (size - 12),

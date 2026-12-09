@@ -332,7 +332,7 @@ export class SceneView {
       let dh = focus.h - this.camHeading;
       while (dh > Math.PI) dh -= Math.PI * 2;
       while (dh < -Math.PI) dh += Math.PI * 2;
-      this.camHeading += dh * (1 - Math.exp(-8 * dt));
+      this.camHeading += dh * (1 - Math.exp(-12 * dt));
 
       const dirX = Math.sin(this.camHeading);
       const dirZ = Math.cos(this.camHeading);
