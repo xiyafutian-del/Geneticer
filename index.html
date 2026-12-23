@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Geneticer — 進化サバイバルMMO</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="game-wrap">
+  <div id="gl"></div>
+  <canvas id="vision"></canvas>
+
+  <!-- HUD -->
+  <div id="hud" class="hidden">
+    <div id="gauges">
+      <div class="gauge-row"><span class="gauge-label">体力</span><div class="gauge"><div id="g-hp" class="gauge-fill hp"></div></div><span id="g-hp-num" class="gauge-num"></span></div>
+      <div class="gauge-row"><span class="gauge-label">食料</span><div class="gauge"><div id="g-food" class="gauge-fill food"></div></div><span id="g-food-num" class="gauge-num"></span></div>
+      <div class="gauge-row"><span class="gauge-label">水分</span><div class="gauge"><div id="g-water" class="gauge-fill water"></div></div><span id="g-water-num" class="gauge-num"></span></div>
+      <div class="gauge-row"><span class="gauge-label">スタミナ</span><div class="gauge"><div id="g-stamina" class="gauge-fill stamina"></div></div><span id="g-stamina-num" class="gauge-num"></span></div>
+      <div class="gauge-row"><span class="gauge-label">繁殖</span><div class="gauge"><div id="g-breed" class="gauge-fill breed"></div></div><span id="g-breed-num" class="gauge-num"></span></div>
+      <div id="hud-info">
+        <span id="hud-gen">第1世代</span>
+        <span id="hud-biome"></span>
+        <span id="hud-online">オフライン</span>
+      </div>
+    </div>
+    <canvas id="minimap" width="112" height="112"></canvas>
+    <div id="top-buttons">
+      <button id="btn-eye" title="目の位置">👁 目</button>
+      <button id="btn-stats" title="能力値">能力</button>
+      <button id="btn-pop" title="系統の個体数">個体数</button>
+    </div>
+    <div id="panel-eye" class="panel hidden">
+      <h3>目の位置（左右対称）</h3>
+      <label>開き角 <span id="eye-spread-val"></span>°
+        <input id="eye-spread" type="range" min="0" max="70" step="1" value="28">
+      </label>
+      <label>頭からの距離
+        <input id="eye-offset" type="range" min="0" max="100" step="1" value="50">
+      </label>
+      <p class="panel-note">片目でしか見えない動物は初期サイズで表示され、両目で見えると本当の大きさが分かります。開き角を広げると周りが見えますが、大きさ判定は狭くなります。</p>
+    </div>
+    <div id="panel-stats" class="panel hidden"></div>
+    <div id="panel-pop" class="panel hidden"></div>
+    <div id="prompt" class="hidden"></div>
+    <div id="log"></div>
+
+    <!-- タッチ操作 -->
+    <div id="joystick"><div id="joystick-knob"></div></div>
+    <div id="touch-buttons">
+      <button id="tb-bite">噛む</button>
+      <button id="tb-dash">突進</button>
+      <button id="tb-eat">食べる・飲む</button>
+      <button id="tb-breed" class="hidden">繁殖！</button>
+    </div>
+  </div>
+
+  <!-- スタート画面 -->
+  <div id="start-screen">
+    <div class="card">
+      <h1>Geneticer</h1>
+      <p class="subtitle">自動生成の島で生き延び、繁殖して進化するオンラインローグライクMMO（試作）</p>
+      <label class="name-label">名前
+        <input id="player-name" type="text" maxlength="16" placeholder="ななしの生き物">
+      </label>
+      <div class="start-eyes">
+        <h3>目の位置（左右対称・各90°）</h3>
+        <label>開き角 <span id="start-eye-spread-val"></span>°
+          <input id="start-eye-spread" type="range" min="0" max="70" step="1" value="28">
+        </label>
+        <label>頭からの距離
+          <input id="start-eye-offset" type="range" min="0" max="100" step="1" value="50">
+        </label>
+      </div>
+      <div class="howto">
+        <p><b>目的:</b> 草や肉を食べ、水を飲んで生き延びる。繁殖ゲージが溜まったら3択で強化（全てトレードオフ）を選んで次の世代へ。</p>
+        <p><b>操作:</b> WASD / 矢印キー移動（A・Dで旋回）、Shift 突進、Space 噛み付き、E長押し 食べる・飲む、B 繁殖。スマホは左スティック＋ボタン。</p>
+        <p><b>視界:</b> 木や岩の向こうは見えません。片目だけの動物は初期サイズ、両目で本当の大きさが分かります。嗅覚で軌跡、聴覚で音の円環が見えます。</p>
+        <p><b>モブ:</b> 他プレイヤー、育てた生き物に似た系統、ランダム育成の系統だけがいます。倒すとその系統の個体数が増え、倒されると減り、逃げ切ると少し減ります。</p>
+      </div>
+      <button id="btn-start">島で生き延びる</button>
+      <p id="start-status" class="panel-note"></p>
+    </div>
+  </div>
+
+  <!-- 繁殖モーダル -->
+  <div id="breed-modal" class="hidden">
+    <div class="card">
+      <h2>繁殖 — 次の世代の強化を選ぶ</h2>
+      <p id="breed-sub"></p>
+      <div id="breed-choices"></div>
+      <div id="breed-remove-wrap">
+        <h3>または、強化を1つ取り消す</h3>
+        <div id="breed-remove"></div>
+      </div>
+      <button id="btn-breed-later">あとで選ぶ（Bキーで再開）</button>
+    </div>
+  </div>
+
+  <!-- 死亡画面 -->
+  <div id="death-screen" class="hidden">
+    <div class="card">
+      <h2>倒れた…</h2>
+      <p id="death-info"></p>
+      <p class="panel-note">あなたの系統は、似た生き物としてこの島に残ります。</p>
+      <button id="btn-restart">新しい生き物で再開</button>
+    </div>
+  </div>
+
+  <div id="fatal" class="hidden"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="js/config.js"></script>
+<script src="js/logic.js"></script>
+<script src="js/map.js"></script>
+<script src="js/creature.js"></script>
+<script src="js/net.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
