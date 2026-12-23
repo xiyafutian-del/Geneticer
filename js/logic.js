@@ -142,7 +142,7 @@
       hearingRadius: values.hearing,
       stealthValue: values.stealth,
       // 派生効果
-      poisonDps: poisonStacks > 0 ? 2.4 * poisonStacks : 0,
+      poisonDps: poisonStacks > 0 ? CONFIG.poisonDpsPerStack * poisonStacks : 0,
       visionRange: 27 + 4 * eyeStacks,
       xpMultiplier: 1 + 0.4 * adaptStacks,
       chargeStun: stacksOf(upgrades, 'wideHorn') > 0,
@@ -155,7 +155,7 @@
     var sizeStacks = stacksOf(upgrades, 'bodySize');
     var legStacks = stacksOf(upgrades, 'legs');
     var levels = computeLevels(upgrades);
-    return Math.round(26 * (1 + 0.55 * sizeStacks) * (1 + 0.3 * legStacks) * Math.pow(1.2, levels.hp - CONFIG.baseLevel));
+    return Math.round(CONFIG.meatEnergyBase * (1 + CONFIG.meatSizeMul * sizeStacks) * (1 + CONFIG.meatLegMul * legStacks) * Math.pow(1.2, levels.hp - CONFIG.baseLevel));
   }
 
   // ---- 個体数（系統ごと） ----
@@ -251,10 +251,10 @@
       target: best,
       angle: bestAngle,
       distance: bestDist,
-      // 向き直りは最大0.35radまで（自動照準にはしない）
-      turn: Math.max(-0.35, Math.min(0.35, turn)),
-      // 踏み込み量: 距離の35%、最大0.7
-      lunge: Math.min(0.7, bestDist * 0.35)
+      // 向き直りは上限まで（自動照準にはしない）
+      turn: Math.max(-CONFIG.biteHomingTurnMax, Math.min(CONFIG.biteHomingTurnMax, turn)),
+      // 踏み込み量: 距離に比例、上限あり
+      lunge: Math.min(CONFIG.biteHomingLungeMax, bestDist * CONFIG.biteHomingLungeMul)
     };
   }
 

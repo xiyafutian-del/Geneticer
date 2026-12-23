@@ -300,10 +300,10 @@
       addLineage(id, pick(AI_NAMES) + 'の系統', L.randomBuild(rng, 5), 'ランダム育成ルート', 3);
       return lineages[id];
     }
-    var total = ids.reduce(function (s, id) { return s + lineages[id].pop; }, 0);
+    var total = ids.reduce(function (s, id) { return s + Math.pow(lineages[id].pop, C.populationSpawnExponent); }, 0);
     var roll = rng() * total;
     for (var i = 0; i < ids.length; i++) {
-      roll -= lineages[ids[i]].pop;
+      roll -= Math.pow(lineages[ids[i]].pop, C.populationSpawnExponent);
       if (roll <= 0) return lineages[ids[i]];
     }
     return lineages[ids[ids.length - 1]];
@@ -479,7 +479,7 @@
     // 代謝: 移動で食料を消費（代謝レベルが高いほど安い）
     var moveAmount = Math.abs(c.speed) / Math.max(1, d.maxSpeed);
     if (moveAmount > 0.03) {
-      c.food -= d.moveFoodCost * moveAmount * (dashing ? 2.4 : 1) * dt;
+      c.food -= d.moveFoodCost * moveAmount * (dashing ? C.dashFoodCostMul : 1) * dt;
     }
     c.dashing = !!(dashing && moveNorm > 0.1 && c.speed > d.maxSpeed * 0.7);
     if (c.dashing) c.stamina -= C.dashStaminaDrain * dt;
@@ -496,7 +496,7 @@
   function survivalTick(c, dt) {
     var d = c.derived;
     c.water -= C.waterDrainPerSec * dt;
-    c.food -= 0.045 * dt; // 基礎代謝
+    c.food -= C.baseFoodDrain * dt; // 基礎代謝
     if (c.food <= 0) { c.food = 0; c.hp -= C.starveHpDrain * dt; c.lastAttackerId = c.lastAttackerId || null; }
     if (c.water <= 0) { c.water = 0; c.stamina -= C.thirstStaminaDrain * dt; }
     else if (!c.dashing && c.stamina < d.staminaMax) c.stamina += C.staminaRegen * dt;
@@ -506,10 +506,10 @@
     // 環境ダメージ（耐性で割る）
     var b = map.biomeAt(c.x, c.z);
     if (b === MAP.BIOME.MOUNTAIN) c.hp -= C.coldDamage * d.coldFactor * dt;
-    else if (b === MAP.BIOME.PLAIN || b === MAP.BIOME.BEACH) c.hp -= C.heatDamage * d.heatFactor * dt * 0.55;
+    else if (b === MAP.BIOME.PLAIN || b === MAP.BIOME.BEACH) c.hp -= C.heatDamage * d.heatFactor * dt * C.heatDamageFactor;
     // よく食べ・飲んでいる時だけ少し回復
     if (c.food > d.foodMax * 0.5 && c.water > C.waterMax * 0.5 && c.hp > 0) {
-      c.hp = Math.min(d.hpMax, c.hp + 0.45 * dt);
+      c.hp = Math.min(d.hpMax, c.hp + C.hpRegen * dt);
     }
     // 出血・毒の継続ダメージ（毒は毒耐性で軽減）
     if (c.bleed.timer > 0) { c.bleed.timer -= dt; applyDamage(c, c.bleed.dps * dt, c.bleed.sourceId, c.bleed.sourceLineage, true); }
@@ -569,13 +569,15 @@
     var killer = c.lastAttackerId ? findCreature(c.lastAttackerId) : null;
     var killerLineage = c.lastAttackerLineage || (killer && killer.lineageId) || null;
     if (killerLineage === c.lineageId) killerLineage = null;
-    recordKill(killerLineage, c.lineageId);
+    // 仕様は「倒したら+1 / 倒されたら-1」。餓死・環境死では個体数は減らない
+    // （全ての死で-1だと個体数総量が減り続けて系統が崩壊する: balance-simで確認）
+    if (killerLineage) recordKill(killerLineage, c.lineageId);
     dropMeat(c.x, c.z, L.meatEnergy(c.upgrades));
     if (killer && !killer.isRemote) {
       killer.kills++;
       killer.xp += C.xpPerKill * killer.derived.xpMultiplier;
       // 倒した系統は個体数が増え、追加スポーンのチャンス
-      if (!killer.isPlayer && creatures.length < C.mobCount + 8 && rng() < 0.65) {
+      if (!killer.isPlayer && creatures.length < C.mobCount + 8 && rng() < C.killExtraSpawnChance) {
         spawnMob(killer.x, killer.z, lineages[killer.lineageId]);
       }
     }
@@ -603,7 +605,7 @@
 
   function tryBite(c) {
     if (c.biteCooldown > 0 || c.stunTimer > 0 || !c.alive) return;
-    c.biteCooldown = 0.55;
+    c.biteCooldown = C.biteCooldown;
     c.ringTimer = 0; // 音が出る
     var range = 2.5 * c.derived.sizeScale + 0.6;
     var targets = allTargets();
@@ -631,23 +633,23 @@
   function hitWithBite(c, t) {
     if (t.isRemote) {
       if (net) net.sendEvent(t.id, {
-        type: 'attack', kind: 'bite', damage: c.derived.bleedDps * 0.7,
+        type: 'attack', kind: 'bite', damage: c.derived.bleedDps * C.biteDirectMul,
         bleedDps: c.derived.bleedDps, poisonDps: c.derived.poisonDps,
         fromName: c.name, fromLineage: c.lineageId
       });
       return;
     }
-    t.bleed = { dps: Math.max(t.bleed.dps, c.derived.bleedDps), timer: 4, sourceId: c.id, sourceLineage: c.lineageId };
+    t.bleed = { dps: Math.max(t.bleed.dps, c.derived.bleedDps), timer: C.bleedDuration, sourceId: c.id, sourceLineage: c.lineageId };
     if (c.derived.poisonDps > 0) {
-      t.poison = { dps: Math.max(t.poison.dps, c.derived.poisonDps), timer: 5, sourceId: c.id, sourceLineage: c.lineageId };
+      t.poison = { dps: Math.max(t.poison.dps, c.derived.poisonDps), timer: C.poisonDuration, sourceId: c.id, sourceLineage: c.lineageId };
     }
-    applyDamage(t, c.derived.bleedDps * 0.7, c.id, c.lineageId);
+    applyDamage(t, c.derived.bleedDps * C.biteDirectMul, c.id, c.lineageId);
   }
   function chargeHit(c, t) {
     if (c.chargeCooldown > 0) return;
-    c.chargeCooldown = 0.9;
+    c.chargeCooldown = C.chargeCooldown;
     c.ringTimer = 0;
-    var kb = 7 + c.derived.chargeDamage * 0.5;
+    var kb = C.chargeKnockbackBase + c.derived.chargeDamage * C.chargeKnockbackPerDamage;
     if (t.isRemote) {
       if (net) net.sendEvent(t.id, {
         type: 'attack', kind: 'charge', damage: c.derived.chargeDamage,
@@ -658,7 +660,7 @@
     }
     t.knockX += Math.cos(c.angle) * kb;
     t.knockZ += Math.sin(c.angle) * kb;
-    if (c.derived.chargeStun) t.stunTimer = Math.max(t.stunTimer, 1.4);
+    if (c.derived.chargeStun) t.stunTimer = Math.max(t.stunTimer, C.stunDuration);
     applyDamage(t, c.derived.chargeDamage, c.id, c.lineageId);
   }
   function checkChargeContacts(c, dashing) {
@@ -732,16 +734,20 @@
   function aiDecide(c) {
     var ai = c.ai;
     var threat = nearestOther(c, 17);
-    if (c.hp < c.derived.hpMax * 0.32 && threat) {
+    if (c.hp < c.derived.hpMax * C.aiFleeHpFrac && threat) {
       ai.state = 'flee'; c.fleeingFrom = threat.id; c.fleeSince = elapsed; c.escapeCounted = false;
       return;
     }
-    if (threat && strength(threat) > strength(c) * 1.45 && dist2(c.x, c.z, threat.x, threat.z) < 144) {
+    if (threat && strength(threat) > strength(c) * C.aiFleeStrongerRatio && dist2(c.x, c.z, threat.x, threat.z) < 144) {
       ai.state = 'flee'; c.fleeingFrom = threat.id; c.fleeSince = elapsed; c.escapeCounted = false;
       return;
     }
-    if (c.water < 32) { ai.state = 'drink'; return; }
-    if (c.food < c.derived.foodMax * 0.38) {
+    // 飲み食いは途中でやめない（少し飲んで離れるのを繰り返すと慢性的にゲージが低くなる）
+    if (ai.state === 'drink' && c.water < C.aiDrinkUntil) return;
+    if ((ai.state === 'graze' || ai.state === 'eatMeat') &&
+        c.food < c.derived.foodMax * C.aiEatUntilFrac && c.water >= C.aiDrinkThreshold) return;
+    if (c.water < C.aiDrinkThreshold) { ai.state = 'drink'; return; }
+    if (c.food < c.derived.foodMax * C.aiEatFoodFrac) {
       var meat = null;
       for (var i = 0; i < foods.length; i++) {
         if (foods[i].type === 'meat' && foods[i].energy > 0 &&
@@ -751,7 +757,7 @@
       return;
     }
     var prey = nearestOther(c, 20);
-    if (prey && strength(prey) < strength(c) * 0.85 && c.food < c.derived.foodMax * 0.75) {
+    if (prey && strength(prey) < strength(c) * C.aiChaseWeakerRatio && c.food < c.derived.foodMax * C.aiChaseFoodFrac) {
       ai.state = 'chase'; ai.targetId = prey.id;
       return;
     }
@@ -783,8 +789,8 @@
     if (ai.state === 'flee' && c.fleeingFrom) {
       var pursuer = findCreature(c.fleeingFrom);
       var escaped = !pursuer || !pursuer.alive ||
-        dist2(c.x, c.z, pursuer.x, pursuer.z) > 30 * 30 ||
-        (elapsed - c.fleeSince > 8 && elapsed - c.lastDamageAt > 5);
+        dist2(c.x, c.z, pursuer.x, pursuer.z) > C.escapeDistance * C.escapeDistance ||
+        (elapsed - c.fleeSince > C.escapeTime && elapsed - c.lastDamageAt > C.escapeNoDamageTime);
       if (escaped) {
         if (!c.escapeCounted) {
           c.escapeCounted = true;
@@ -1072,12 +1078,12 @@
           var damage = clamp(typeof data.damage === 'number' ? data.damage : 0, 0, 80);
           var fromLineage = typeof data.fromLineage === 'string' ? data.fromLineage.slice(0, 48) : null;
           if (data.kind === 'bite') {
-            player.bleed = { dps: clamp(data.bleedDps || 0, 0, 30), timer: 4, sourceId: data.from, sourceLineage: fromLineage };
+            player.bleed = { dps: clamp(data.bleedDps || 0, 0, 30), timer: C.bleedDuration, sourceId: data.from, sourceLineage: fromLineage };
             if (data.poisonDps > 0) {
-              player.poison = { dps: clamp(data.poisonDps, 0, 30), timer: 5, sourceId: data.from, sourceLineage: fromLineage };
+              player.poison = { dps: clamp(data.poisonDps, 0, 30), timer: C.poisonDuration, sourceId: data.from, sourceLineage: fromLineage };
             }
           } else if (data.kind === 'charge') {
-            if (data.stun) player.stunTimer = Math.max(player.stunTimer, 1.4);
+            if (data.stun) player.stunTimer = Math.max(player.stunTimer, C.stunDuration);
             if (typeof data.knockAngle === 'number') {
               player.knockX += Math.cos(data.knockAngle) * 8;
               player.knockZ += Math.sin(data.knockAngle) * 8;
@@ -1197,8 +1203,8 @@
     if (playerFleeFrom && !playerEscapeCounted) {
       var pursuer = findCreature(playerFleeFrom);
       if (!pursuer || !pursuer.alive ||
-          dist2(player.x, player.z, pursuer.x, pursuer.z) > 30 * 30 ||
-          (elapsed - playerFleeSince > 8 && elapsed - player.lastDamageAt > 5)) {
+          dist2(player.x, player.z, pursuer.x, pursuer.z) > C.escapeDistance * C.escapeDistance ||
+          (elapsed - playerFleeSince > C.escapeTime && elapsed - player.lastDamageAt > C.escapeNoDamageTime)) {
         playerEscapeCounted = true;
         recordEscape(player.lineageId);
         playerFleeFrom = null;

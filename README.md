@@ -55,6 +55,17 @@
 - 逃げ切りによる個体数減少は廃止しました。
 - 影を滑らかにしました（PCFSoftシャドウ、2048px、プレイヤー追従をテクセル単位にスナップ）。
 
+## 自動テストプレイ / バランス調整
+
+AIに何千回もプレイさせてバランスを測るシミュレータがあります（Nodeのみ、依存なし）。
+
+```sh
+node tools/balance-sim.js          # フル実行（約15秒）
+node tools/balance-sim.js --quick  # 高速版
+```
+
+目標値・調整前後の数値・変更した定数は [docs/BALANCE.md](docs/BALANCE.md) にまとめています。
+
 ## オンラインについて（試作）
 
 - サーバーを用意せず、公開MQTTブローカー（EMQX / Mosquitto の公開ブローカー）経由でリアルタイム接続します。位置・向き・強化・世代などを約9Hzで送り、攻撃イベントも送受信します。
@@ -74,11 +85,14 @@ js/net.js         MQTTオンライン接続
 js/game.js        ゲーム本体（視界・AI・戦闘・UI）
 tests/logic.test.js  ロジックテスト（node tests/logic.test.js）
 docs/SPEC.md      元の仕様と実装対応表
+tools/balance-sim.js  自動テストプレイ/バランス調整シミュレータ
+docs/BALANCE.md   バランス目標・調整前後の数値・変更定数
 ```
 
 ## テスト
 
 ```sh
 node tests/logic.test.js
-for f in js/*.js; do node --check "$f"; done
+for f in js/*.js tools/*.js; do node --check "$f"; done
+node tools/balance-sim.js --quick
 ```

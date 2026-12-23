@@ -233,12 +233,29 @@ test('噛み付きホーミング: 前方の相手へ向き直って踏み込む
   const h = L.biteHoming(attacker, [behind, far, front], 6, 1.05);
   assert.ok(h);
   assert.strictEqual(h.target, front);
-  assert.ok(h.turn > 0 && h.turn <= 0.35); // 相手方向へ、ただし最大0.35rad
-  assert.ok(h.lunge > 0 && h.lunge <= 0.7);
+  assert.ok(h.turn > 0 && h.turn <= C.biteHomingTurnMax); // 相手方向へ、ただし上限まで
+  assert.ok(h.lunge > 0 && h.lunge <= C.biteHomingLungeMax);
   // 後ろ・遠くの相手だけならホーミングしない
   assert.strictEqual(L.biteHoming(attacker, [behind, far], 6, 1.05), null);
   // 死んだ相手は対象外
   assert.strictEqual(L.biteHoming(attacker, [{ x: 2, z: 0, alive: false }], 6, 1.05), null);
+});
+
+
+test('自動バランス調整シミュレータ: 同じシードで決定的に動く', () => {
+  const sim = require('../tools/balance-sim.js');
+  const opts = { seed: 'smoke', scale: 0.02, only: 'escape' };
+  const a = sim.runSim(opts);
+  const b = sim.runSim(opts);
+  assert.strictEqual(a.escape.baselineVsBaseline.escapeRate,
+                     b.escape.baselineVsBaseline.escapeRate);
+  assert.ok(a.escape.baselineVsBaseline.runs >= 1);
+  // 固定指定の定数は自動調整で変えていない
+  assert.strictEqual(C.statConstants.maxSpeed, 4.4);
+  assert.strictEqual(C.statConstants.accel, 1.35);
+  assert.strictEqual(C.statConstants.stamina, 3.6);
+  assert.strictEqual(C.dashSpeedMul, 2.6);
+  assert.strictEqual(C.mapTiles, 192);
 });
 
 console.log(`\n${passed} tests passed`);

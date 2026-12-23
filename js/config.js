@@ -1,4 +1,5 @@
-// Geneticer 設定 — バランス定数はここに集約する（将来の自動バランス調整用）
+// Geneticer 設定 — バランス定数はここに集約する（tools/balance-sim.js で自動テストプレイ調整）
+// 2026-12-23 自動調整パス1: docs/BALANCE.md 参照（固定: 速度4.4/加速度1.35/スタミナ3.6/突進2.6/マップ192）
 // 能力値 = constant × 1.2^(能力レベル)。初期レベルは全て5、最低1。
 (function (root) {
   'use strict';
@@ -7,9 +8,9 @@
     statConstants: {
       accel: 1.35,       // 加速度（旋回速度 rad/s）※2026-12-23調整: 0.9→1.35（+50%）
       maxSpeed: 4.4,     // 最高速度 (unit/s) ※2026-12-23調整: 2.2→4.4（基礎速度2倍）
-      charge: 3.0,       // 突進力（ダメージ）
-      bleed: 0.8,        // 出血攻撃力（継続ダメージ/s）
-      hp: 22,            // 体力
+      charge: 3.9,       // 突進力（ダメージ）
+      bleed: 0.62,        // 出血攻撃力（継続ダメージ/s）
+      hp: 20,            // 体力
       digestion: 2.2,    // 消化速度（エネルギー/s）
       stomach: 26,       // 胃袋容量（食料ゲージ最大）
       stamina: 3.6,      // スタミナ最大 ※2026-12-23調整: 18→3.6（1/5）
@@ -35,8 +36,8 @@
 
     // サバイバル
     waterMax: 100,
-    waterDrainPerSec: 0.55,    // 時間経過の水分消費
-    foodGainPerEnergy: 1.4,    // エネルギー1で食料ゲージが増える量
+    waterDrainPerSec: 0.42,    // 時間経過の水分消費
+    foodGainPerEnergy: 1.15,    // エネルギー1で食料ゲージが増える量
     waterGainPerEnergy: 0.18,  // 食事で水分が少し回復
     drinkRate: 22,             // 飲水速度（水分/s）
     starveHpDrain: 1.1,        // 食料0のときの体力減少/s
@@ -47,12 +48,48 @@
     grassEnergyMin: 10,
     grassEnergyMax: 22,
     grassCount: 300,   // マップ面積4倍に対し2倍（密度は半分）
-    xpPerEnergy: 0.4,          // 食べたエネルギーあたりの繁殖経験値
-    xpPerKill: 12,
+    xpPerEnergy: 0.48,          // 食べたエネルギーあたりの繁殖経験値
+    xpPerKill: 4.5,
+    baseFoodDrain: 0.045,      // 基礎代謝（食料/s、移動分とは別）
+    hpRegen: 0.36,             // 食料・水分が半分超のときの体力回復/s
+    dashFoodCostMul: 2.4,      // 突進中の移動食料消費の倍率
+
+    // 戦闘（tools/balance-sim.js と共有する定数）
+    biteCooldown: 0.55,
+    biteDirectMul: 0.85,        // 噛み付き直接ダメージ = 出血攻撃力 × これ
+    biteHomingTurnMax: 0.45,  // 噛み付きホーミングの向き直り上限 rad
+    biteHomingLungeMul: 0.45, // 踏み込み量 = 距離 × これ（上限あり）
+    biteHomingLungeMax: 0.9,
+    bleedDuration: 4,
+    poisonDuration: 5,
+    poisonDpsPerStack: 0.8,    // 毒攻撃↑↑の継続ダメージ/s（1積みあたり）
+    chargeCooldown: 0.7,
+    chargeKnockbackBase: 5,
+    chargeKnockbackPerDamage: 0.5,
+    stunDuration: 1.8,         // 広がったツノのスタン秒
+    meatEnergyBase: 20,        // 肉エネルギー基礎値（体格・脚力・体力レベルで増える）
+    meatSizeMul: 0.55,
+    meatLegMul: 0.3,
+
+    // AIの判断しきい値
+    aiFleeHpFrac: 0.32,        // 体力がこれ未満で逃げる
+    aiFleeStrongerRatio: 1.45, // 相手が自分のこれ倍強いと逃げる
+    aiChaseWeakerRatio: 0.85,  // 相手が自分のこれ倍未満なら追う
+    aiDrinkThreshold: 32,      // 水分がこれ未満で飲みに行く
+    aiDrinkUntil: 85,          // 飲み始めたらここまで飲む（途中でやめない）
+    aiEatFoodFrac: 0.38,       // 食料がこれ未満で食べに行く
+    aiEatUntilFrac: 0.85,      // 食べ始めたらここまで食べる
+    aiChaseFoodFrac: 0.75,     // 食料がこれ未満のときだけ獲物を追う
+    killExtraSpawnChance: 0.65, // 倒した系統の追加スポーン確率
+    populationSpawnExponent: 1, // スポーン抽選の重み = 個体数^これ（小さいほど独占しにくい）
+    escapeDistance: 38,        // 逃げ切り判定: 追跡者からこの距離以上離れる
+    escapeTime: 11,             // 逃げ切り判定: 逃げ始めてからこの秒数以上
+    escapeNoDamageTime: 7,     // 逃げ切り判定: 最後の被ダメージからこの秒数以上
 
     // 環境ダメージ（耐性で割る）
-    heatDamage: 0.35,          // 平原・浜辺の暑さ/s（日中）
-    coldDamage: 0.55,          // 山の寒さ/s
+    heatDamage: 0.12,          // 平原・浜辺の暑さ/s（日中、heatDamageFactorを掛ける）
+    heatDamageFactor: 0.55,
+    coldDamage: 0.28,          // 山の寒さ/s
     mudSlowMul: 0.45,          // 泥での速度倍率（泥耐性で緩和）
 
     // マップ・モブ
