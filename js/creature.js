@@ -129,29 +129,10 @@
       wh.position.set(0.45, 0.42, 0);
       head.add(wh);
     }
-    // 目（位置は setEyePlacement で左右対称に動く）
+    // 目は表示しない（2026-12-23指示）。視界の仕組み自体は game.js 側に残り、
+    // 開き角の調整もスライダーで可能。setEyePlacement は互換用の空関数。
     var eyes = [];
-    [-1, 1].forEach(function (side) {
-      var eyeGroup = new THREE.Group();
-      var white = new THREE.Mesh(new THREE.SphereGeometry(0.13 + st('eyes') * 0.035, 6, 5), whiteMat);
-      var pupil = new THREE.Mesh(new THREE.SphereGeometry(0.065, 5, 4), darkMat);
-      pupil.position.x = 0.1;
-      eyeGroup.add(white); eyeGroup.add(pupil);
-      eyeGroup.userData.side = side;
-      head.add(eyeGroup);
-      eyes.push(eyeGroup);
-    });
-    function setEyePlacement(spreadDeg, offset) {
-      // spreadDeg: 正面からの開き角 / offset: 頭の中心からの距離（0..1）
-      var a = (spreadDeg * Math.PI) / 180;
-      eyes.forEach(function (eye) {
-        var side = eye.userData.side;
-        var r = 0.34 + offset * 0.22;
-        eye.position.set(Math.cos(a) * r + 0.08, 0.16, side * Math.sin(a) * r);
-        eye.rotation.y = -side * a;
-      });
-    }
-    setEyePlacement(28, 0.5);
+    function setEyePlacement(spreadDeg, offset) { /* 表示しないので何もしない */ }
 
     // 脚（蹄つき）
     var legs = [];

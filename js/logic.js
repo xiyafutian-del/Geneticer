@@ -159,7 +159,8 @@
   }
 
   // ---- 個体数（系統ごと） ----
-  // 倒した系統 +1 / 倒された系統 -1 / 逃げ切った系統 -0.3
+  // 倒した系統 +1 / 倒された系統 -1。
+  // 逃げ切りによる減少（旧 -0.3）は2026-12-23に廃止: 逃げ切っても個体数は変わらない。
   function applyKill(populations, killerId, victimId) {
     var next = Object.assign({}, populations);
     if (killerId) next[killerId] = (next[killerId] || 0) + 1;
@@ -167,9 +168,94 @@
     return next;
   }
   function applyEscape(populations, escaperId) {
-    var next = Object.assign({}, populations);
-    if (escaperId) next[escaperId] = Math.max(0, (next[escaperId] || 0) - 0.3);
-    return next;
+    // 廃止済みのため個体数は変更しない（呼び出し側互換のため残す）
+    return Object.assign({}, populations);
+  }
+
+  // ---- プレイヤーの世代・死亡管理 ----
+  // state: { generation, upgrades, history: [{generation, upgrades}], deaths }
+  // 負けても同じ種・同じ世代で再開。同じ世代で3回死んだら1世代前に戻る。
+  function cloneUpgrades(upgrades) { return Object.assign({}, upgrades || {}); }
+  function normalizePlayerState(raw) {
+    var state = { generation: 1, upgrades: {}, history: [], deaths: 0 };
+    if (!raw || typeof raw !== 'object') return state;
+    state.generation = Math.max(1, Math.min(999, raw.generation | 0 || 1));
+    state.upgrades = sanitizeUpgrades(raw.upgrades);
+    state.deaths = Math.max(0, Math.min(2, raw.deaths | 0));
+    if (Array.isArray(raw.history)) {
+      state.history = raw.history.slice(-50).filter(function (h) {
+        return h && typeof h === 'object';
+      }).map(function (h) {
+        return {
+          generation: Math.max(1, Math.min(999, h.generation | 0 || 1)),
+          upgrades: sanitizeUpgrades(h.upgrades)
+        };
+      });
+    }
+    return state;
+  }
+  // 繁殖: 現在の世代を履歴に積んで次世代へ（死亡回数はリセット）
+  function recordBreeding(state, nextUpgrades) {
+    var s = normalizePlayerState(state);
+    return {
+      generation: s.generation + 1,
+      upgrades: cloneUpgrades(nextUpgrades),
+      history: s.history.concat([{ generation: s.generation, upgrades: cloneUpgrades(s.upgrades) }]),
+      deaths: 0
+    };
+  }
+  // 死亡: 1・2回目は同じ世代のまま、3回目で1世代前に戻る（履歴が無ければ第1世代のまま）
+  function applyPlayerDeath(state) {
+    var s = normalizePlayerState(state);
+    var deaths = s.deaths + 1;
+    if (deaths < 3) {
+      return { state: { generation: s.generation, upgrades: s.upgrades, history: s.history, deaths: deaths }, reverted: false };
+    }
+    if (s.history.length) {
+      var prev = s.history[s.history.length - 1];
+      return {
+        state: {
+          generation: prev.generation,
+          upgrades: cloneUpgrades(prev.upgrades),
+          history: s.history.slice(0, -1),
+          deaths: 0
+        },
+        reverted: true
+      };
+    }
+    return { state: { generation: s.generation, upgrades: s.upgrades, history: s.history, deaths: 0 }, reverted: false };
+  }
+
+  // ---- 噛み付きのホーミング前進 ----
+  // 前方コーン内の最も近い相手へ、少しだけ向き直って踏み込むための計算。
+  // attacker/targets: {x, z, angle?}。戻り値 null か {target, angle, turn, lunge}
+  function biteHoming(attacker, targets, range, coneRad) {
+    var best = null, bestDist = Infinity, bestAngle = 0;
+    (targets || []).forEach(function (t) {
+      if (!t || t === attacker || t.alive === false) return;
+      var dx = t.x - attacker.x, dz = t.z - attacker.z;
+      var dist = Math.sqrt(dx * dx + dz * dz);
+      if (dist < 0.001 || dist > range) return;
+      var angle = Math.atan2(dz, dx);
+      var diff = angle - attacker.angle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      if (Math.abs(diff) > coneRad) return;
+      if (dist < bestDist) { best = t; bestDist = dist; bestAngle = angle; }
+    });
+    if (!best) return null;
+    var turn = bestAngle - attacker.angle;
+    while (turn > Math.PI) turn -= Math.PI * 2;
+    while (turn < -Math.PI) turn += Math.PI * 2;
+    return {
+      target: best,
+      angle: bestAngle,
+      distance: bestDist,
+      // 向き直りは最大0.35radまで（自動照準にはしない）
+      turn: Math.max(-0.35, Math.min(0.35, turn)),
+      // 踏み込み量: 距離の35%、最大0.7
+      lunge: Math.min(0.7, bestDist * 0.35)
+    };
   }
 
   // ---- RNG（シード付き、同じシード = 同じマップ） ----
@@ -268,6 +354,10 @@
     meatEnergy: meatEnergy,
     applyKill: applyKill,
     applyEscape: applyEscape,
+    normalizePlayerState: normalizePlayerState,
+    recordBreeding: recordBreeding,
+    applyPlayerDeath: applyPlayerDeath,
+    biteHoming: biteHoming,
     hashSeed: hashSeed,
     mulberry32: mulberry32,
     randomBuild: randomBuild,

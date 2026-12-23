@@ -5,14 +5,14 @@
   var CONFIG = {
     // 能力値の定数（statValue = constant * 1.2^level）
     statConstants: {
-      accel: 0.9,        // 加速度（旋回速度 rad/s）
-      maxSpeed: 2.2,     // 最高速度 (unit/s)
+      accel: 1.35,       // 加速度（旋回速度 rad/s）※2026-12-23調整: 0.9→1.35（+50%）
+      maxSpeed: 4.4,     // 最高速度 (unit/s) ※2026-12-23調整: 2.2→4.4（基礎速度2倍）
       charge: 3.0,       // 突進力（ダメージ）
       bleed: 0.8,        // 出血攻撃力（継続ダメージ/s）
       hp: 22,            // 体力
       digestion: 2.2,    // 消化速度（エネルギー/s）
       stomach: 26,       // 胃袋容量（食料ゲージ最大）
-      stamina: 18,       // スタミナ最大
+      stamina: 3.6,      // スタミナ最大 ※2026-12-23調整: 18→3.6（1/5）
       metabolism: 0.4,   // 代謝（高いほど燃費が良い: 消費 = metabolismCostBase / value）
       breeding: 0.4,     // 繁殖（高いほど安い: コスト = breedingCostBase / value）
       heatRes: 0.4,      // 暑さ耐性（被ダメージ倍率 = 1/value）
@@ -40,13 +40,13 @@
     waterGainPerEnergy: 0.18,  // 食事で水分が少し回復
     drinkRate: 22,             // 飲水速度（水分/s）
     starveHpDrain: 1.1,        // 食料0のときの体力減少/s
-    thirstStaminaDrain: 2.2,   // 水分0のときのスタミナ減少/s
-    staminaRegen: 7,
-    dashStaminaDrain: 9,
-    dashSpeedMul: 1.75,
+    thirstStaminaDrain: 0.45,  // 水分0のときのスタミナ減少/s（スタミナ1/5に合わせて減）
+    staminaRegen: 2.2, // スタミナ回復/s（満タンまで約4秒）
+    dashStaminaDrain: 6, // 突進のスタミナ消費/s（満タンで約1.5秒突進できる）
+    dashSpeedMul: 2.6, // 突進速度 = 最高速度×これ（2026-12-23調整: 1.75→2.6）
     grassEnergyMin: 10,
     grassEnergyMax: 22,
-    grassCount: 150,
+    grassCount: 300,   // マップ面積4倍に対し2倍（密度は半分）
     xpPerEnergy: 0.4,          // 食べたエネルギーあたりの繁殖経験値
     xpPerKill: 12,
 
@@ -56,9 +56,9 @@
     mudSlowMul: 0.45,          // 泥での速度倍率（泥耐性で緩和）
 
     // マップ・モブ
-    mapTiles: 96,
+    mapTiles: 192,     // 2026-12-23調整: 96→192（縦横2倍・面積4倍、192×192タイル）
     tileSize: 2,
-    mobCount: 30,
+    mobCount: 45,      // マップ拡大に合わせて1.5倍
     defaultSeed: 'geneticer-island-1',
     defaultRoom: 'lobby',
 

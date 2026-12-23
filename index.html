@@ -27,17 +27,14 @@
     </div>
     <canvas id="minimap" width="112" height="112"></canvas>
     <div id="top-buttons">
-      <button id="btn-eye" title="目の位置">👁 目</button>
+      <button id="btn-eye" title="視界の開き角">視界</button>
       <button id="btn-stats" title="能力値">能力</button>
       <button id="btn-pop" title="系統の個体数">個体数</button>
     </div>
     <div id="panel-eye" class="panel hidden">
-      <h3>目の位置（左右対称）</h3>
+      <h3>視界の開き（左右対称・各90°）</h3>
       <label>開き角 <span id="eye-spread-val"></span>°
         <input id="eye-spread" type="range" min="0" max="70" step="1" value="28">
-      </label>
-      <label>頭からの距離
-        <input id="eye-offset" type="range" min="0" max="100" step="1" value="50">
       </label>
       <p class="panel-note">片目でしか見えない動物は初期サイズで表示され、両目で見えると本当の大きさが分かります。開き角を広げると周りが見えますが、大きさ判定は狭くなります。</p>
     </div>
@@ -65,19 +62,17 @@
         <input id="player-name" type="text" maxlength="16" placeholder="ななしの生き物">
       </label>
       <div class="start-eyes">
-        <h3>目の位置（左右対称・各90°）</h3>
+        <h3>視界の開き（左右対称・各90°）</h3>
         <label>開き角 <span id="start-eye-spread-val"></span>°
           <input id="start-eye-spread" type="range" min="0" max="70" step="1" value="28">
-        </label>
-        <label>頭からの距離
-          <input id="start-eye-offset" type="range" min="0" max="100" step="1" value="50">
         </label>
       </div>
       <div class="howto">
         <p><b>目的:</b> 草や肉を食べ、水を飲んで生き延びる。繁殖ゲージが溜まったら3択で強化（全てトレードオフ）を選んで次の世代へ。</p>
         <p><b>操作:</b> WASD / 矢印キー移動（A・Dで旋回）、Shift 突進、Space 噛み付き、E長押し 食べる・飲む、B 繁殖。スマホは左スティック＋ボタン。</p>
         <p><b>視界:</b> 木や岩の向こうは見えません。片目だけの動物は初期サイズ、両目で本当の大きさが分かります。嗅覚で軌跡、聴覚で音の円環が見えます。</p>
-        <p><b>モブ:</b> 他プレイヤー、育てた生き物に似た系統、ランダム育成の系統だけがいます。倒すとその系統の個体数が増え、倒されると減り、逃げ切ると少し減ります。</p>
+        <p><b>死亡:</b> 負けても同じ種・同じ世代で再開できます。同じ世代で3回死ぬと1世代前に戻ります。噛み付きは少しだけ相手へ踏み込みます。</p>
+        <p><b>モブ:</b> 他プレイヤー、育てた生き物に似た系統、ランダム育成の系統だけがいます。倒すとその系統の個体数が増え、倒されると減ります。逃げ切っても個体数は変わりません。</p>
       </div>
       <button id="btn-start">島で生き延びる</button>
       <p id="start-status" class="panel-note"></p>
@@ -103,8 +98,8 @@
     <div class="card">
       <h2>倒れた…</h2>
       <p id="death-info"></p>
-      <p class="panel-note">あなたの系統は、似た生き物としてこの島に残ります。</p>
-      <button id="btn-restart">新しい生き物で再開</button>
+      <p class="panel-note">同じ種で再開できます。同じ世代で3回死ぬと1世代前に戻ります。</p>
+      <button id="btn-restart">同じ種で再開</button>
     </div>
   </div>
 

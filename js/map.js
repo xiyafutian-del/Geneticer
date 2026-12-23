@@ -132,26 +132,48 @@
     function isSea(x, z) { return biomeAt(x, z) === BIOME.SEA; }
 
     // 障害物（木・岩）: 視界を遮り、当たり判定を持つ
+    // 2026-12-23調整: マップ面積4倍に対して出現率を約1/4に下げ、
+    // 最低間隔も空けて密度を大幅に減らした（森・山のまとまりは残る）
     var obstacles = [];
+    var obstacleCells = {}; // 最低間隔チェック用の空間ハッシュ
+    var MIN_GAP = 3.4;
+    function tooClose(x, z) {
+      var gx = Math.floor(x / MIN_GAP), gz = Math.floor(z / MIN_GAP);
+      for (var ax = gx - 1; ax <= gx + 1; ax++) for (var az = gz - 1; az <= gz + 1; az++) {
+        var cell = obstacleCells[ax + ',' + az];
+        if (!cell) continue;
+        for (var ci = 0; ci < cell.length; ci++) {
+          var dx = cell[ci].x - x, dz = cell[ci].z - z;
+          if (dx * dx + dz * dz < MIN_GAP * MIN_GAP) return true;
+        }
+      }
+      return false;
+    }
     for (var oy3 = 0; oy3 < N; oy3++) {
       for (var ox3 = 0; ox3 < N; ox3++) {
         var bb = biome[idx(ox3, oy3)];
         var roll = rng();
         var type = null;
-        if (bb === BIOME.FOREST && roll < 0.26) type = 'tree';
-        else if (bb === BIOME.PLAIN && roll < 0.04) type = 'tree';
-        else if (bb === BIOME.MOUNTAIN && roll < 0.22) type = 'rock';
-        else if ((bb === BIOME.PLAIN || bb === BIOME.BEACH) && roll < 0.02) type = 'rock';
+        if (bb === BIOME.FOREST && roll < 0.07) type = 'tree';
+        else if (bb === BIOME.PLAIN && roll < 0.01) type = 'tree';
+        else if (bb === BIOME.MOUNTAIN && roll < 0.06) type = 'rock';
+        else if ((bb === BIOME.PLAIN || bb === BIOME.BEACH) && roll < 0.005) type = 'rock';
         if (!type) continue;
         var w = tileToWorld(ox3, oy3);
-        obstacles.push({
-          x: w.x + (rng() - 0.5) * TS * 0.7,
-          z: w.z + (rng() - 0.5) * TS * 0.7,
+        var ox = w.x + (rng() - 0.5) * TS * 0.7;
+        var oz = w.z + (rng() - 0.5) * TS * 0.7;
+        if (tooClose(ox, oz)) continue;
+        var obstacle = {
+          x: ox,
+          z: oz,
           r: type === 'tree' ? 0.55 : 0.95,
           type: type,
           scale: 0.8 + rng() * 0.7,
           rot: rng() * Math.PI * 2
-        });
+        };
+        obstacles.push(obstacle);
+        var cellKey = Math.floor(ox / MIN_GAP) + ',' + Math.floor(oz / MIN_GAP);
+        (obstacleCells[cellKey] = obstacleCells[cellKey] || []).push(obstacle);
       }
     }
 

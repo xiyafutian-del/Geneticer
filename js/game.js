@@ -73,6 +73,9 @@
   // ---------- Three.js セットアップ ----------
   var renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  // 影: PCFSoft + 大きめのシャドウマップでガタつき（シャimmer）を抑える
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.setSize(window.innerWidth, window.innerHeight);
   document.getElementById('gl').appendChild(renderer.domElement);
   var scene = new THREE.Scene();
@@ -82,7 +85,32 @@
   scene.add(new THREE.HemisphereLight(0xeaf6ff, 0x4a6b3a, 0.95));
   var sun = new THREE.DirectionalLight(0xfff2d8, 0.85);
   sun.position.set(40, 70, 25);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  // 影カメラはプレイヤー周辺だけを固定範囲で覆う（範囲が動くと影が泳ぐため）
+  var SHADOW_EXTENT = 58;
+  sun.shadow.camera.left = -SHADOW_EXTENT;
+  sun.shadow.camera.right = SHADOW_EXTENT;
+  sun.shadow.camera.top = SHADOW_EXTENT;
+  sun.shadow.camera.bottom = -SHADOW_EXTENT;
+  sun.shadow.camera.near = 10;
+  sun.shadow.camera.far = 200;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.55;
+  sun.shadow.radius = 4;
   scene.add(sun);
+  scene.add(sun.target);
+  // 太陽をプレイヤーに追従させる。ただしシャドウマップの1テクセル単位に
+  // 位置をスナップして、移動中の影のガタつきを防ぐ
+  function updateSun() {
+    if (!player) return;
+    var texel = (SHADOW_EXTENT * 2) / 2048;
+    var sx = Math.round(player.x / texel) * texel;
+    var sz = Math.round(player.z / texel) * texel;
+    sun.position.set(sx + 40, 70, sz + 25);
+    sun.target.position.set(sx, 0, sz);
+    sun.target.updateMatrixWorld();
+  }
 
   var groundTex = new THREE.CanvasTexture(map.makeCanvas());
   groundTex.magFilter = THREE.NearestFilter;
@@ -91,6 +119,7 @@
     new THREE.MeshLambertMaterial({ map: groundTex })
   );
   ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
   scene.add(ground);
   var seaPlane = new THREE.Mesh(
     new THREE.PlaneGeometry(900, 900),
@@ -113,6 +142,7 @@
       mesh.setMatrixAt(i, m);
     });
     mesh.instanceMatrix.needsUpdate = true;
+    mesh.castShadow = true;
     scene.add(mesh);
     return mesh;
   }
@@ -243,6 +273,9 @@
   function buildMesh(c) {
     if (c.mesh) scene.remove(c.mesh.group);
     c.mesh = window.GEN_CREATURE.buildCreature(THREE, c.upgrades, c.color);
+    c.mesh.group.traverse(function (obj) {
+      if (obj.isMesh && !(obj.material && obj.material.transparent)) obj.castShadow = true;
+    });
     c.mesh.group.position.set(c.x, 0, c.z);
     scene.add(c.mesh.group);
     if (c.isPlayer) applyEyePlacement();
@@ -318,6 +351,7 @@
     new THREE.MeshLambertMaterial({ color: 0xb03a3a, flatShading: true }),
     64
   );
+  meatMesh.castShadow = true;
   scene.add(meatMesh);
   function dropMeat(x, z, energy) {
     foods.push({ type: 'meat', x: x, z: z, energy: energy, maxEnergy: energy, expiresAt: elapsed + 120, visible: true });
@@ -335,14 +369,40 @@
 
   // ---------- プレイヤー ----------
   var eyeSpread = 28, eyeOffset = 0.5;
+  // 世代・ビルド・世代履歴・死亡回数を保存する（負けても同じ種で再開するため）
+  function loadPlayerState() {
+    try {
+      return L.normalizePlayerState(JSON.parse(localStorage.getItem('geneticer_player_state') || 'null'));
+    } catch (e) { return L.normalizePlayerState(null); }
+  }
+  var playerState = loadPlayerState();
+  var lastDeathReverted = false;
+  function savePlayerState() {
+    try { localStorage.setItem('geneticer_player_state', JSON.stringify(playerState)); } catch (e) { /* ignore */ }
+  }
+  function safeSpawnPoint() {
+    var best = spawnPoint(), bestScore = -1;
+    for (var i = 0; i < 24; i++) {
+      var p = spawnPoint();
+      var nearest = Infinity;
+      creatures.forEach(function (c) {
+        var d = dist2(p.x, p.z, c.x, c.z);
+        if (d < nearest) nearest = d;
+      });
+      if (nearest > bestScore) { bestScore = nearest; best = p; }
+      if (nearest > 22 * 22) break;
+    }
+    return best;
+  }
   function createPlayer(name) {
     var p = spawnPoint();
     var lineageId = 'player-' + playerId;
-    var lineage = addLineage(lineageId, name + 'の系統', {}, 'あなた', 1);
+    var lineage = addLineage(lineageId, name + 'の系統', playerState.upgrades, 'あなた', 1);
     lineage.color = 0xe08a3c;
     player = makeCreature({
-      id: playerId, name: name, lineageId: lineageId, upgrades: {},
-      color: 0xe08a3c, x: p.x, z: p.z, isPlayer: true
+      id: playerId, name: name, lineageId: lineageId, upgrades: playerState.upgrades,
+      color: 0xe08a3c, x: p.x, z: p.z, isPlayer: true,
+      generation: playerState.generation
     });
     return player;
   }
@@ -384,30 +444,36 @@
   function moveCreature(c, dt, moveNorm, dashing) {
     var d = c.derived;
     var targetSpeed = d.maxSpeed * moveNorm * biomeSpeedMul(c);
-    if (dashing && c.stamina > 0.5) targetSpeed *= C.dashSpeedMul;
+    if (dashing && c.stamina > 0.15) targetSpeed *= C.dashSpeedMul;
     if (c.stunTimer > 0) targetSpeed = 0;
-    var accel = 6 + d.turnRate * 3;
+    var accel = 14 + d.turnRate * 5; // 基礎速度2倍に合わせて加速も速く
     c.speed += clamp(targetSpeed - c.speed, -accel * dt, accel * dt);
-    var vx = Math.cos(c.angle) * c.speed + c.knockX;
-    var vz = Math.sin(c.angle) * c.speed + c.knockZ;
-    c.knockX *= Math.pow(0.02, dt); c.knockZ *= Math.pow(0.02, dt);
-    var nx = c.x + vx * dt, nz = c.z + vz * dt;
-    // 海には入れない（岸で滑る）
-    if (!map.isSea(nx, nz)) { c.x = nx; c.z = nz; }
-    else if (!map.isSea(nx, c.z)) { c.x = nx; }
-    else if (!map.isSea(c.x, nz)) { c.z = nz; }
-    c.x = clamp(c.x, -HALF + 2, HALF - 2);
-    c.z = clamp(c.z, -HALF + 2, HALF - 2);
-    // 障害物との衝突
-    var near = obstaclesNear(c.x, c.z, 3);
-    for (var i = 0; i < near.length; i++) {
-      var o = near[i];
-      var rr = o.r + radiusOf(c) * 0.8;
-      var dd = dist2(c.x, c.z, o.x, o.z);
-      if (dd < rr * rr && dd > 0.0001) {
-        var dist = Math.sqrt(dd);
-        c.x = o.x + (c.x - o.x) / dist * rr;
-        c.z = o.z + (c.z - o.z) / dist * rr;
+    // 高速（突進）でも障害物・岸をすり抜けないよう、移動を細かく分割する
+    var estSpeed = Math.abs(c.speed) + Math.sqrt(c.knockX * c.knockX + c.knockZ * c.knockZ);
+    var steps = Math.max(1, Math.min(12, Math.ceil(estSpeed * dt / 0.35)));
+    var sdt = dt / steps;
+    for (var step = 0; step < steps; step++) {
+      var vx = Math.cos(c.angle) * c.speed + c.knockX;
+      var vz = Math.sin(c.angle) * c.speed + c.knockZ;
+      c.knockX *= Math.pow(0.02, sdt); c.knockZ *= Math.pow(0.02, sdt);
+      var nx = c.x + vx * sdt, nz = c.z + vz * sdt;
+      // 海には入れない（岸で滑る）
+      if (!map.isSea(nx, nz)) { c.x = nx; c.z = nz; }
+      else if (!map.isSea(nx, c.z)) { c.x = nx; }
+      else if (!map.isSea(c.x, nz)) { c.z = nz; }
+      c.x = clamp(c.x, -HALF + 2, HALF - 2);
+      c.z = clamp(c.z, -HALF + 2, HALF - 2);
+      // 障害物との衝突
+      var near = obstaclesNear(c.x, c.z, 3);
+      for (var i = 0; i < near.length; i++) {
+        var o = near[i];
+        var rr = o.r + radiusOf(c) * 0.8;
+        var dd = dist2(c.x, c.z, o.x, o.z);
+        if (dd < rr * rr && dd > 0.0001) {
+          var dist = Math.sqrt(dd);
+          c.x = o.x + (c.x - o.x) / dist * rr;
+          c.z = o.z + (c.z - o.z) / dist * rr;
+        }
       }
     }
     // 代謝: 移動で食料を消費（代謝レベルが高いほど安い）
@@ -415,12 +481,11 @@
     if (moveAmount > 0.03) {
       c.food -= d.moveFoodCost * moveAmount * (dashing ? 2.4 : 1) * dt;
     }
-    if (dashing && moveNorm > 0.1 && c.speed > d.maxSpeed * 0.7) {
-      c.stamina -= C.dashStaminaDrain * dt;
-    }
+    c.dashing = !!(dashing && moveNorm > 0.1 && c.speed > d.maxSpeed * 0.7);
+    if (c.dashing) c.stamina -= C.dashStaminaDrain * dt;
     // 足跡（嗅覚用）
     c.trailTimer -= dt;
-    if (c.trailTimer <= 0 && Math.abs(c.speed) > 0.6) {
+    if (c.trailTimer <= 0 && Math.abs(c.speed) > 1.2) {
       c.trailTimer = 0.7;
       c.trail.push({ x: c.x, z: c.z, at: elapsed });
       if (c.trail.length > 26) c.trail.shift();
@@ -434,7 +499,7 @@
     c.food -= 0.045 * dt; // 基礎代謝
     if (c.food <= 0) { c.food = 0; c.hp -= C.starveHpDrain * dt; c.lastAttackerId = c.lastAttackerId || null; }
     if (c.water <= 0) { c.water = 0; c.stamina -= C.thirstStaminaDrain * dt; }
-    else if (c.stamina < d.staminaMax) c.stamina += C.staminaRegen * dt;
+    else if (!c.dashing && c.stamina < d.staminaMax) c.stamina += C.staminaRegen * dt;
     c.stamina = clamp(c.stamina, 0, d.staminaMax);
     c.water = clamp(c.water, 0, C.waterMax);
     c.food = clamp(c.food, 0, d.foodMax);
@@ -516,10 +581,13 @@
     }
     if (c.isPlayer) {
       saveBuild(c.name, c.upgrades, c.generation);
+      var transition = L.applyPlayerDeath(playerState);
+      playerState = transition.state;
+      lastDeathReverted = transition.reverted;
+      savePlayerState();
       if (net) net.sendEvent('all', { type: 'kill', killerLineage: killerLineage, victimLineage: c.lineageId, victimName: c.name, eventId: playerId + '-' + Date.now() });
       showDeath(killer);
     } else if (!c.isRemote) {
-      log(c.name + 'が倒れた（' + (lineages[c.lineageId] ? lineages[c.lineageId].name : '') + ' 個体数 ' + fmtPop(c.lineageId) + '）');
       scene.remove(c.mesh.group);
       var idx = creatures.indexOf(c);
       if (idx >= 0) creatures.splice(idx, 1);
@@ -539,6 +607,17 @@
     c.ringTimer = 0; // 音が出る
     var range = 2.5 * c.derived.sizeScale + 0.6;
     var targets = allTargets();
+    // 若干のホーミング前進: 前方の相手へ少し向き直って踏み込む
+    var homing = L.biteHoming(c, targets, range + 2.6, 1.05);
+    if (homing) {
+      c.angle += homing.turn;
+      var lx = c.x + Math.cos(homing.angle) * homing.lunge;
+      var lz = c.z + Math.sin(homing.angle) * homing.lunge;
+      if (!map.isSea(lx, lz)) { c.x = lx; c.z = lz; }
+      c.knockX += Math.cos(homing.angle) * 2.4;
+      c.knockZ += Math.sin(homing.angle) * 2.4;
+      range += 0.7;
+    }
     for (var i = 0; i < targets.length; i++) {
       var t = targets[i];
       if (t === c || !t.alive) continue;
@@ -556,7 +635,6 @@
         bleedDps: c.derived.bleedDps, poisonDps: c.derived.poisonDps,
         fromName: c.name, fromLineage: c.lineageId
       });
-      log(t.name + 'に噛み付いた！');
       return;
     }
     t.bleed = { dps: Math.max(t.bleed.dps, c.derived.bleedDps), timer: 4, sourceId: c.id, sourceLineage: c.lineageId };
@@ -564,7 +642,6 @@
       t.poison = { dps: Math.max(t.poison.dps, c.derived.poisonDps), timer: 5, sourceId: c.id, sourceLineage: c.lineageId };
     }
     applyDamage(t, c.derived.bleedDps * 0.7, c.id, c.lineageId);
-    if (c.isPlayer) log(t.name + 'に噛み付いた！（出血）');
   }
   function chargeHit(c, t) {
     if (c.chargeCooldown > 0) return;
@@ -577,14 +654,12 @@
         stun: c.derived.chargeStun, knockAngle: c.angle,
         fromName: c.name, fromLineage: c.lineageId
       });
-      log(t.name + 'に突進した！');
       return;
     }
     t.knockX += Math.cos(c.angle) * kb;
     t.knockZ += Math.sin(c.angle) * kb;
     if (c.derived.chargeStun) t.stunTimer = Math.max(t.stunTimer, 1.4);
     applyDamage(t, c.derived.chargeDamage, c.id, c.lineageId);
-    if (c.isPlayer) log(t.name + 'に突進！' + (c.derived.chargeStun ? '（スタン）' : ''));
   }
   function checkChargeContacts(c, dashing) {
     if (!dashing || c.speed < c.derived.maxSpeed * 1.05) return;
@@ -704,7 +779,7 @@
     }
     var moveNorm = 0, dashing = false, eating = false;
 
-    // 逃げ切り判定: 追手から離れたら個体数が少し減る
+    // 逃げ切り判定（個体数は変わらない。2026-12-23に減少を廃止）
     if (ai.state === 'flee' && c.fleeingFrom) {
       var pursuer = findCreature(c.fleeingFrom);
       var escaped = !pursuer || !pursuer.alive ||
@@ -714,7 +789,6 @@
         if (!c.escapeCounted) {
           c.escapeCounted = true;
           recordEscape(c.lineageId);
-          if (pursuer && pursuer.isPlayer) log(c.name + 'に逃げられた（その系統の個体数が少し減った）');
         }
         ai.state = 'wander';
         c.fleeingFrom = null;
@@ -726,7 +800,7 @@
       if (threat) {
         var away = Math.atan2(c.z - threat.z, c.x - threat.x);
         moveNorm = steerTo(c, c.x + Math.cos(away) * 20, c.z + Math.sin(away) * 20, dt, 1);
-        dashing = c.stamina > 4;
+        dashing = c.stamina > c.derived.staminaMax * 0.25;
       } else ai.state = 'wander';
     } else if (ai.state === 'chase') {
       var prey = ai.targetId ? findCreature(ai.targetId) : null;
@@ -735,7 +809,7 @@
       } else {
         moveNorm = steerTo(c, prey.x, prey.z, dt, 1);
         var pd = Math.sqrt(dist2(c.x, c.z, prey.x, prey.z));
-        dashing = pd > 4 && pd < 13 && c.stamina > 6;
+        dashing = pd > 4 && pd < 16 && c.stamina > c.derived.staminaMax * 0.35;
         if (pd < 2.6 * c.derived.sizeScale + 0.7) tryBite(c);
       }
     } else if (ai.state === 'drink') {
@@ -866,7 +940,7 @@
     eyes.forEach(function (center) {
       vctx.beginPath();
       vctx.moveTo(origin.x, origin.y);
-      var rays = 36;
+      var rays = 72; // 細かくして視界（影）の縁を滑らかに
       for (var i = 0; i <= rays; i++) {
         var a = center - Math.PI / 4 + (Math.PI / 2) * (i / rays);
         var d = rayDistance(a, range);
@@ -1002,14 +1076,12 @@
             if (data.poisonDps > 0) {
               player.poison = { dps: clamp(data.poisonDps, 0, 30), timer: 5, sourceId: data.from, sourceLineage: fromLineage };
             }
-            log((data.fromName || '誰か') + 'に噛み付かれた！');
           } else if (data.kind === 'charge') {
             if (data.stun) player.stunTimer = Math.max(player.stunTimer, 1.4);
             if (typeof data.knockAngle === 'number') {
               player.knockX += Math.cos(data.knockAngle) * 8;
               player.knockZ += Math.sin(data.knockAngle) * 8;
             }
-            log((data.fromName || '誰か') + 'に突進された！');
           }
           applyDamage(player, damage, data.from, fromLineage);
         } else if (data.type === 'kill' && data.eventId && !seenKillEvents[data.eventId]) {
@@ -1017,7 +1089,6 @@
           recordKill(
             typeof data.killerLineage === 'string' ? data.killerLineage : null,
             typeof data.victimLineage === 'string' ? data.victimLineage : null);
-          log((data.victimName || '誰か') + 'が倒れた 🌐');
         }
       }
     });
@@ -1130,7 +1201,6 @@
           (elapsed - playerFleeSince > 8 && elapsed - player.lastDamageAt > 5)) {
         playerEscapeCounted = true;
         recordEscape(player.lineageId);
-        log('逃げ切った（自分の系統の個体数が少し減った）');
         playerFleeFrom = null;
       }
     }
@@ -1143,14 +1213,10 @@
     $('start-eye-spread').value = eyeSpread;
     $('eye-spread-val').textContent = eyeSpread;
     $('start-eye-spread-val').textContent = eyeSpread;
-    $('eye-offset').value = Math.round(eyeOffset * 100);
-    $('start-eye-offset').value = Math.round(eyeOffset * 100);
     applyEyePlacement();
   }
   $('eye-spread').addEventListener('input', function (e) { eyeSpread = +e.target.value; syncEyeUI(); });
   $('start-eye-spread').addEventListener('input', function (e) { eyeSpread = +e.target.value; syncEyeUI(); });
-  $('eye-offset').addEventListener('input', function (e) { eyeOffset = +e.target.value / 100; syncEyeUI(); });
-  $('start-eye-offset').addEventListener('input', function (e) { eyeOffset = +e.target.value / 100; syncEyeUI(); });
 
   function togglePanel(id) {
     ['panel-eye', 'panel-stats', 'panel-pop'].forEach(function (p) {
@@ -1182,7 +1248,7 @@
       var mark = player && lin.id === player.lineageId ? ' ★あなた' : '';
       return '<tr><td>' + esc(lin.name) + mark + '<br><span style="opacity:.7">' + esc(lin.source) +
         '</span></td><td>' + (Math.round(lin.pop * 10) / 10) + '</td></tr>';
-    }).join('') + '</table><p class="panel-note">倒すと+1、倒されると-1、逃げ切ると-0.3。個体数が多い系統ほどモブが増えます。</p>';
+    }).join('') + '</table><p class="panel-note">倒すと+1、倒されると-1。逃げ切っても個体数は変わりません。個体数が多い系統ほどモブが増えます。</p>';
   }
 
   function updateHUD() {
@@ -1197,7 +1263,7 @@
     setGauge('g-water', 'g-water-num', player.water, C.waterMax);
     setGauge('g-stamina', 'g-stamina-num', player.stamina, d.staminaMax);
     setGauge('g-breed', 'g-breed-num', Math.min(player.xp, d.breedingCost), d.breedingCost);
-    $('hud-gen').textContent = '第' + player.generation + '世代';
+    $('hud-gen').textContent = '第' + player.generation + '世代・死亡' + playerState.deaths + '/3';
     $('hud-biome').textContent = MAP.BIOME_NAME[map.biomeAt(player.x, player.z)];
     $('tb-breed').classList.toggle('hidden', player.xp < d.breedingCost);
     // プロンプト
@@ -1268,15 +1334,15 @@
   function chooseBreed(id, isRemove) {
     var next = isRemove ? L.removeUpgrade(player.upgrades, id) : L.takeUpgrade(player.upgrades, id);
     if (!next) return;
-    player.upgrades = next;
     player.xp -= player.derived.breedingCost;
-    player.generation++;
+    playerState = L.recordBreeding(playerState, next);
+    player.upgrades = playerState.upgrades;
+    player.generation = playerState.generation;
+    savePlayerState();
     refreshDerived(player);
     player.hp = Math.min(player.derived.hpMax, player.hp + player.derived.hpMax * 0.35);
     buildMesh(player);
     saveBuild(player.name, player.upgrades, player.generation);
-    log('繁殖！第' + player.generation + '世代になった（' +
-      L.UPGRADE_BY_ID[id].name + (isRemove ? 'を取り消し' : 'を獲得') + '）');
     closeBreed();
   }
   function closeBreed() {
@@ -1286,31 +1352,52 @@
   $('btn-breed-later').addEventListener('click', closeBreed);
 
   // ---------- 死亡・再開 ----------
-  var deadUpgrades = null;
+  // 負けても元と同じ種・同じ世代で再開。同じ世代で3回死んだら1世代前に戻る。
   function showDeath(killer) {
     gameState = 'dead';
-    deadUpgrades = Object.assign({}, player.upgrades);
     var mins = Math.floor((elapsed - survivalStart) / 60);
     var secs = Math.floor((elapsed - survivalStart) % 60);
+    var note = lastDeathReverted
+      ? '同じ世代で3回死んだので、第' + playerState.generation + '世代に戻って再開します。'
+      : '同じ種・同じ世代（第' + playerState.generation + '世代）で再開できます。死亡 ' +
+        playerState.deaths + '/3（3回で1世代前に戻ります）';
     $('death-info').innerHTML =
       (killer ? esc(killer.name) + 'に倒された。<br>' : '力尽きた。<br>') +
       '第' + player.generation + '世代 / 生存 ' + mins + '分' + secs + '秒 / 倒した数 ' + player.kills +
-      '<br>系統の個体数: ' + fmtPop(player.lineageId);
+      '<br>系統の個体数: ' + fmtPop(player.lineageId) + '<br>' + note;
+    $('btn-restart').textContent = lastDeathReverted
+      ? '第' + playerState.generation + '世代に戻って再開'
+      : '同じ種で再開';
     $('death-screen').classList.remove('hidden');
   }
   $('btn-restart').addEventListener('click', function () {
     $('death-screen').classList.add('hidden');
-    // 育てた生き物に似た系統として島に残す
-    if (deadUpgrades && Object.keys(deadUpgrades).length) {
-      var lin = addLineage('saved-' + Date.now(), player.name + 'の系統', deadUpgrades, '育てた生き物に似た系統', 3);
-      spawnMob(player.x, player.z, lin);
-    }
-    scene.remove(player.mesh.group);
-    var name = player.name;
-    createPlayer(name);
+    var p = safeSpawnPoint();
+    player.upgrades = playerState.upgrades;
+    player.generation = playerState.generation;
+    refreshDerived(player, true);
+    player.x = p.x; player.z = p.z;
+    player.angle = rand(0, Math.PI * 2);
+    player.speed = 0; player.knockX = 0; player.knockZ = 0;
+    player.hp = player.derived.hpMax;
+    player.food = player.derived.foodMax * 0.8;
+    player.water = C.waterMax * 0.85;
+    player.stamina = player.derived.staminaMax;
+    if (lastDeathReverted) player.xp = 0;
+    player.bleed = { dps: 0, timer: 0, sourceId: null, sourceLineage: null };
+    player.poison = { dps: 0, timer: 0, sourceId: null, sourceLineage: null };
+    player.stunTimer = 0;
+    player.lastAttackerId = null;
+    player.lastAttackerLineage = null;
+    playerFleeFrom = null;
+    playerEscapeCounted = true;
+    player.alive = true;
+    if (lineages[player.lineageId]) lineages[player.lineageId].build = player.upgrades;
+    buildMesh(player);
     survivalStart = elapsed;
     gameState = 'playing';
-    log('新しい生き物として目覚めた');
+    if (lastDeathReverted) log('第' + player.generation + '世代に戻った');
+    lastDeathReverted = false;
   });
 
   // ---------- 食料の描画更新 ----------
@@ -1424,13 +1511,15 @@
         var speedNorm = clamp(Math.abs(c.speed) / Math.max(1, c.derived.maxSpeed), 0, 1.6);
         c.mesh.animate(dt, c.alive ? speedNorm : 0, elapsed);
       });
-      // カメラ追従（斜め上から）
+      // カメラ追従（斜め上から、フレームレートに依存しない指数減衰で滑らかに）
       var camTargetX = player.x, camTargetZ = player.z;
-      camera.position.x += (camTargetX - camera.position.x) * Math.min(1, dt * 5);
-      camera.position.z += (camTargetZ + 19 - camera.position.z) * Math.min(1, dt * 5);
+      var camK = 1 - Math.exp(-dt * 5);
+      camera.position.x += (camTargetX - camera.position.x) * camK;
+      camera.position.z += (camTargetZ + 19 - camera.position.z) * camK;
       camera.position.y = 33;
       camera.lookAt(camera.position.x, 0, camera.position.z - 19 + 2.5);
     }
+    updateSun();
     updateVisibility();
     updateFoodMeshes();
     renderer.render(scene, camera);
@@ -1468,7 +1557,5 @@
     $('hud').classList.remove('hidden');
     gameState = 'playing';
     survivalStart = elapsed;
-    log('島に降り立った。草を食べて、水を飲んで、繁殖を目指そう');
-    log('視界の外は薄暗い。目の開き角は👁ボタンで変えられる');
   });
 })();
